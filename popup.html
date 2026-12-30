@@ -1,0 +1,27 @@
+﻿<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>YouTube AI Translator</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <h1>YouTube AI Translator</h1>
+    <p id="status" role="status"></p>
+    <label for="language">Ngôn ngữ lời thoại</label>
+    <select id="language">
+      <option value="en">Tiếng Anh</option>
+      <option value="ja">Tiếng Nhật</option>
+      <option value="ko">Tiếng Hàn</option>
+      <option value="">Chỉ đo âm thanh</option>
+    </select>
+    <label><input type="checkbox" id="translate" checked> Dịch sang tiếng Việt bằng Gemini</label>
+    <label style="display:block;margin-top:8px"><input type="checkbox" id="floating" disabled> Phụ đề nổi trên ứng dụng khác</label>
+    <button id="toggle" type="button" disabled>Đang tải…</button>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>
+
+

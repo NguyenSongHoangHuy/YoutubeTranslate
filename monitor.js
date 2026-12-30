@@ -1,0 +1,177 @@
+﻿let session;
+let starting = false;
+
+function measure(current) {
+  const { analyser, samples } = current;
+  analyser.getFloatTimeDomainData(samples);
+  let sum = 0;
+  for (const sample of samples) sum += sample * sample;
+  const rms = Math.sqrt(sum / samples.length);
+  // Show -60 to 0 dBFS on a 0 to 100 scale.
+  current.level = Math.max(0, Math.min(100, Math.ceil((60 + 20 * Math.log10(rms)) * 100 / 60)));
+  if (current.level > 0) current.lastSound = performance.now();
+}
+
+function state() {
+  if (!session) return { running: false, starting };
+  return {
+    running: true,
+    tabId: session.tabId, language: session.language, translate: session.translate, warning: session.warning, fatal: Boolean(session.fatal),
+    level: session.level,
+    audible: performance.now() - session.lastSound < 700,
+    heard: Number.isFinite(session.lastSound)
+  };
+}
+
+async function stop() {
+  const current = session;
+  session = null;
+  if (!current) return;
+  clearInterval(current.timer);
+  clearTimeout(current.retryTimer);
+  current.closed = true;
+  current.socket?.close();
+  current.host?.disconnect();
+  if (current.caption) void current.caption("");
+  current.stream.getTracks().forEach(track => track.stop());
+  await current.context.close();
+}
+
+async function start({ streamId, tabId, language, translate }) {
+  if (session || starting) throw new Error("Đã có phiên thu âm.");
+  starting = true;
+  let current;
+  let stream;
+  let context;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: streamId } },
+      video: false
+    });
+    context = new AudioContext(language ? { sampleRate: 16000 } : {});
+    const source = context.createMediaStreamSource(stream);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 4096;
+    source.connect(context.destination);
+    source.connect(analyser);
+    await context.resume();
+    const track = stream.getAudioTracks()[0];
+    if (track?.readyState !== "live") throw new Error("Luồng âm thanh đã kết thúc.");
+    current = {
+      tabId, stream, context, analyser, samples: new Float32Array(analyser.fftSize),
+      level: 0, lastSound: -Infinity
+    };
+    current.language = language;
+    current.translate = Boolean(language && translate);
+    if (language) await connect(current, source);
+    session = current;
+    current.timer = setInterval(() => measure(current), 80);
+    track.onended = () => {
+      if (session === current) void stop();
+    };
+  } catch (error) {
+    current?.socket?.close();
+    current?.host?.disconnect();
+    stream?.getTracks().forEach(track => track.stop());
+    await context?.close();
+    throw error;
+  } finally {
+    starting = false;
+  }
+}
+
+async function handle(message) {
+  if (message.type === "START") await start(message);
+  if (message.type === "STOP") await stop();
+  return state();
+}
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || message.target !== "monitor") return;
+  handle(message).then(reply, error => reply({ error: error.message }));
+  return true;
+});
+async function connect(current, source) {
+  const { context, language, tabId } = current;
+  await context.audioWorklet.addModule("pcm.js");
+  const node = new AudioWorkletNode(context, "pcm", { numberOfOutputs: 0 });
+  current.node = node;
+  node.port.onmessage = event => {
+    const socket = current.socket;
+    if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 96000) socket.send(event.data);
+  };
+  source.connect(node);
+  await openWhisper(current);
+}
+
+async function openWhisper(current) {
+  const { language, tabId } = current;
+  const host = current.host = chrome.runtime.connect({ name: "whisper" });
+  const port = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Whisper khởi động quá lâu.")), 60000);
+    host.onMessage.addListener(message => {
+      clearTimeout(timer);
+      resolve(message.port);
+    });
+    host.onDisconnect.addListener(() => {
+      clearTimeout(timer);
+      reject(new Error("Không thể khởi động Whisper. Kiểm tra cài đặt Native Messaging."));
+    });
+  });
+  if (current.closed || current.stream.getAudioTracks()[0].readyState !== "live") throw new Error("Tab đã đóng.");
+  const socket = new WebSocket("ws://127.0.0.1:" + port + "/listen/" + language + (current.translate ? "?vi=1" : ""));
+  current.socket = socket;
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => socket.close(), 6000);
+    socket.onopen = () => { clearTimeout(timer); resolve(); };
+    socket.onclose = () => {
+      clearTimeout(timer);
+      reject(new Error("Không thể kết nối Whisper. Hãy thử lại."));
+    };
+  });
+  current.caption = (text, notice = false) => chrome.runtime.sendMessage({
+    target: "background", type: "CAPTION", tabId, notice, fatal: Boolean(text && current.fatal), lang: current.translate && !current.warning ? "vi" : language, text
+  });
+  socket.onmessage = event => {
+    if (session !== current || current.socket !== socket) return;
+    if (!current.translate) return void current.caption(event.data);
+    const { text, warning } = JSON.parse(event.data);
+    if (warning && warning !== current.warning && !text) void current.caption(warning, true);
+    current.warning = warning;
+    if (text) void current.caption(text);
+  };
+  current.warning = "";
+  current.connectedAt = Date.now();
+  socket.onclose = event => {
+    if (session !== current || current.socket !== socket) return;
+    console.warn("Whisper socket closed", event.code);
+    if (Date.now() - current.connectedAt > 30000) current.retries = 0;
+    recover(current);
+  };
+}
+
+function recover(current) {
+  if (session !== current || current.closed) return;
+  current.socket = null;
+  current.host?.disconnect();
+  const attempt = current.retries = (current.retries || 0) + 1;
+  if (attempt > 5) {
+    current.fatal = true;
+    current.warning = "Có lỗi xảy ra, hãy khởi động lại";
+    void current.caption(current.warning, true);
+    return;
+  }
+  current.warning = "Đang kết nối lại Whisper (" + attempt + "/5)…";
+  void current.caption(current.warning, true);
+  current.retryTimer = setTimeout(async () => {
+    if (session !== current) return;
+    try {
+      await openWhisper(current);
+      if (session === current) void current.caption("Đã kết nối lại Whisper.", true);
+    } catch (error) {
+      console.warn("Whisper restart failed", error.message);
+      recover(current);
+    }
+  }, 1000 * 2 ** (attempt - 1));
+}
+

@@ -1,0 +1,17 @@
+﻿YOUTUBE TRANSLATE • WINDOWS 10/11 x64 + GOOGLE CHROME 116+
+
+1. Giải nén toàn bộ ZIP vào thư mục có quyền ghi và giữ nguyên cấu trúc.
+2. Chạy Setup.cmd một lần cho tài khoản Windows hiện tại. Chờ Whisper OK.
+3. Trong chrome://extensions bật Chế độ dành cho nhà phát triển, chọn
+   Tải tiện ích đã giải nén (Load unpacked) và chọn thư mục Extension.
+4. Muốn dịch tiếng Việt, mở backend\.env bằng Notepad và dán khóa của bạn
+   sau GEMINI_API_KEY= rồi lưu. Không chia sẻ lại thư mục chứa khóa.
+5. Tải lại trang YouTube hoặc Instagram, bật tiếng video, chọn Anh/Nhật/Hàn, bật dịch và nhấn Bắt đầu thu âm.
+   Nhận diện gốc chạy ngoại tuyến. Dịch gửi lời thoại dạng chữ tới Gemini
+   qua Internet và dùng hạn mức API. Dừng và bắt đầu lại sau khi đổi khóa.
+
+Không cần cài Python hoặc tải mô hình. Nếu chuyển thư mục, chạy lại Setup.cmd
+và chọn lại Extension trong Chrome. Chỉ nên bật một bản tiện ích cùng lúc.
+Để gỡ, chạy Setup.cmd -Remove từ cửa sổ lệnh trong thư mục này, gỡ tiện ích
+trong Chrome rồi xóa thư mục. Đăng ký chỉ nằm trong HKCU của người đang dùng.
+
