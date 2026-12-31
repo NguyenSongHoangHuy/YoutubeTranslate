@@ -22,7 +22,7 @@ class FallbackTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.ctx = tr.TranslationContext()
         self.ctx.update({"type": "context", "video": "stream"})
-        settings = patch.multiple(tr, KEY="mock", GROQ_KEY="", MODEL="primary",
+        settings = patch.multiple(tr, KEY="mock", GROQ_KEY="", CF_TOKEN="", CF_ACCOUNT="", MODEL="primary",
                                   MODELS=("primary", "second", "third"))
         settings.start()
         self.addCleanup(settings.stop)
@@ -48,7 +48,7 @@ class FallbackTests(unittest.IsolatedAsyncioTestCase):
         await self.translate("last")
         self.assertEqual(self.models(), ["primary", "second", "third", "third", "primary"])
         self.assertFalse(self.ctx.status["fallback"])
-        self.assertEqual([p["source"] for p in self.ctx.history], ["hello", "next", "last"])
+        self.assertEqual([p["source"] for p in self.ctx.history], ["next", "last"])
 
     async def test_all_waiting_no_extra_requests(self):
         self.http.side_effect = [error(429, "25s"), error(503, headers={"Retry-After": "12"}), error(404)]
@@ -94,6 +94,102 @@ class FallbackTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.cooldowns["primary"] = (0, 429)
         self.assertEqual(await self.translate("last"), ("translated", ""))
         self.assertEqual(self.models()[-1], "primary")
+
+    @patch.multiple(tr, CF_ACCOUNT="a" * 32, CF_TOKEN="cf-test", GROQ_KEY="groq-test")
+    async def test_cloudflare_then_groq_and_recovery(self):
+        cf = io.BytesIO(b'{"success":true,"result":{"choices":[{"message":{"content":"cf"}}]}}')
+        groq = io.BytesIO(b'{"choices":[{"message":{"content":"groq"}}]}')
+        self.http.side_effect = [error(429), error(429), error(429), cf, error(429), groq, success()]
+        self.assertEqual(await self.translate(), ("cf", ""))
+        self.assertEqual(self.ctx.status["model"], tr.CF_MODEL)
+        self.assertEqual(await self.translate("next"), ("groq", ""))
+        calls = self.http.call_args_list
+        self.assertEqual(calls[3].args[0].host, "api.cloudflare.com")
+        self.assertEqual(calls[3].args[0].headers["Authorization"], "Bearer cf-test")
+        self.assertNotIn("X-goog-api-key", calls[3].args[0].headers)
+        self.assertEqual(calls[5].args[0].headers["Authorization"], "Bearer groq-test")
+        self.ctx.cooldowns["primary"] = (0, 429)
+        self.assertEqual(await self.translate("last"), ("translated", ""))
+
+    @patch.multiple(tr, KEY="", CF_ACCOUNT="a" * 32, CF_TOKEN="cf-test")
+    async def test_cloudflare_summary_without_gemini(self):
+        self.http.return_value = io.BytesIO(b'{"success":true,"result":{"response":"summary"}}')
+        result = await tr.caption("speech", "en", self.ctx, summary=True)
+        self.assertEqual(result, ("summary", ""))
+        body = json.loads(self.http.call_args.args[0].data)
+        self.assertEqual(json.loads(body["messages"][1]["content"])["transcript"], "speech")
+        self.assertFalse(self.ctx.history)
+
+    @patch.multiple(tr, CF_ACCOUNT="a" * 32, CF_TOKEN="cf-test", GROQ_KEY="groq-test")
+    async def test_quota_metrics(self):
+        quota = {"error": {"message": "limit: 500, requests per day exceeded"}}
+        limited = HTTPError("mock", 429, "quota", {}, io.BytesIO(json.dumps(quota).encode()))
+        cf = {"success": True, "result": {"response": "ok", "usage": {
+            "prompt_tokens": 200, "completion_tokens": 30}}}
+        groq = io.BytesIO(b'{"choices":[{"message":{"content":"ok"}}]}')
+        groq.headers = {"x-ratelimit-limit-requests": "100", "x-ratelimit-remaining-requests": "72"}
+        self.http.side_effect = [limited, error(429), error(503), io.BytesIO(json.dumps(cf).encode()),
+                                 error(429), groq]
+        await self.translate()
+        await self.translate("next")
+        events = self.ctx.usage
+        self.assertEqual(len(events), 6)
+        self.assertTrue(events[0]["daily"])
+        self.assertEqual(events[0]["limit"], 500)
+        self.assertNotIn("daily", events[1])
+        self.assertAlmostEqual(events[3]["neurons"], 2.63639)
+        self.assertEqual(events[5]["remaining"], 72)
+        self.assertEqual(events[5]["limit"], 100)
+        self.assertNotIn("cf-test", json.dumps(events))
+
+    async def test_cache_isolated_and_bounded(self):
+        self.http.side_effect = [success(), success(), success(), success(), success()]
+        for _ in range(2):
+            await self.translate("Good morning!")
+        self.assertEqual(self.http.call_count, 1)
+        self.ctx.update({"type": "context", "video": "other"})
+        await self.translate("Good morning!")
+        await tr.caption("Good morning!", "ja", self.ctx)
+        for _ in range(2):
+            await self.translate("Look at it!")
+        self.assertEqual(self.http.call_count, 5)
+        self.assertEqual(len(self.ctx.history), 2)
+        self.assertEqual(tr.CACHE_SIZE, 1000)
+        with patch.object(tr, "CACHE_SIZE", 2):
+            ctx = tr.TranslationContext()
+            ctx.remember("Hey", "en", "a")
+            ctx.remember("Hi", "en", "b")
+            ctx.cached("Hey", "en")
+            ctx.remember("Bye", "en", "c")
+            self.assertIsNone(ctx.cached("Hi", "en"))
+            self.assertEqual(ctx.cached("Hey", "en"), "a")
+
+    async def test_one_request_for_three_separate_lines(self):
+        def response(keys):
+            return io.BytesIO(json.dumps({"candidates": [{"content": {
+                "parts": [{"text": json.dumps(keys)}]}}]}).encode())
+        self.http.side_effect = [response({"3":"c", "1":"a", "2":"b"}), response({"2":"e","1":"d"})]
+        lines = ["Hello!", "Goodbye!", "Welcome!"]
+        result, warning = await self.translate(lines)
+        self.assertFalse(warning)
+        self.assertEqual(result, ["a", "b", "c"])
+        self.assertEqual(self.http.call_count, 1)
+        result, _ = await self.translate(["Next!", "Goodbye!", "Done!"])
+        self.assertEqual(result, ["d", "b", "e"])
+        data = json.loads(self.http.call_args.args[0].data)
+        payload = json.loads(data["contents"][0]["parts"][0]["text"])
+        self.assertEqual(payload["current"], {"1":"Next!", "2":"Done!"})
+        self.assertEqual(len(payload["previous"]), 1)
+        self.assertEqual(len(self.ctx.usage), 2)
+        self.assertEqual([r["vietnamese"] for r in self.ctx.history], ["b", "e"])
+
+    def test_wrapped_numbered_batch(self):
+        self.assertEqual(tr.unpack_batch('{"current":{"2":"B","1":"A"}}', 2), ["A", "B"])
+
+    def test_reject_invalid_batch(self):
+        for raw in ('{"1":"ok"}', '{"1":"A","1":"B"}', '{"1":"ok","2":""}', 'not JSON'):
+            with self.assertRaises(tr.InvalidBatch):
+                tr.unpack_batch(raw, 2)
 
     async def test_invalid_key_does_not_retry(self):
         self.http.side_effect = error(403)

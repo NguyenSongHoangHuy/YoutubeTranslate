@@ -16,4 +16,6 @@ và chọn lại Extension trong Chrome. Chỉ nên bật một bản tiện íc
 trong Chrome rồi xóa thư mục. Đăng ký chỉ nằm trong HKCU của người đang dùng.
 
 
-Groq dự phòng (tùy chọn) — Điền khóa từ https://console.groq.com/keys vào GROQ_API_KEY trong backend\.env rồi bắt đầu phiên thu mới. Khi mọi model Gemini đang chờ, Groq (openai/gpt-oss-20b) sẽ nhận văn bản lời thoại, bối cảnh và tối đa 3 cặp câu trước nếu có. Âm thanh vẫn được xử lý trên máy. Để trống khóa để tắt Groq.
+Groq dự phòng (tùy chọn) — Điền khóa từ https://console.groq.com/keys vào GROQ_API_KEY trong backend\.env rồi bắt đầu phiên thu mới. Khi mọi model Gemini đang chờ, Groq (openai/gpt-oss-20b) sẽ nhận văn bản lời thoại, bối cảnh và tối đa 2 cặp câu trước nếu có. Âm thanh vẫn được xử lý trên máy. Để trống khóa để tắt Groq.
+
+Cloudflare Workers AI (tùy chọn) — Điền CLOUDFLARE_ACCOUNT_ID và token Workers AI vào CLOUDFLARE_API_KEY trong backend\.env. Khi Gemini đang chờ, Gemma 4 trên Cloudflare nhận lời thoại dạng văn bản và ngữ cảnh để dịch hoặc tóm tắt. Groq là dự phòng tiếp theo. Để trống token để bỏ qua Cloudflare. Khởi động lại phiên thu sau khi đổi cấu hình.

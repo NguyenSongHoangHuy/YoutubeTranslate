@@ -10,21 +10,32 @@
     <h1>YouTube AI Translator</h1>
     <p id="status" role="status"></p>
     <p id="modelStatus"></p>
-    <label for="language">Ngôn ngữ lời thoại</label>
-    <select id="language">
-      <option value="en">Tiếng Anh</option>
-      <option value="ja">Tiếng Nhật</option>
-      <option value="ko">Tiếng Hàn</option>
-      <option value="zh">Tiếng Trung</option>
-    </select>
-    <label><input type="checkbox" id="translate" checked> Dịch sang tiếng Việt bằng Gemini</label>
+    <div class="selectors">
+      <label for="language">Ngôn ngữ
+        <select id="language">
+          <option value="en">Tiếng Anh</option>
+          <option value="ja">Tiếng Nhật</option>
+          <option value="ko">Tiếng Hàn</option>
+          <option value="zh">Tiếng Trung</option>
+        </select>
+      </label>
+      <label for="mode">Chế độ
+        <select id="mode">
+          <option value="live">Dịch trực tiếp</option>
+          <option value="summary">Tóm tắt mỗi 3 phút</option>
+          <option value="both">Dịch + tóm tắt (3 phút)</option>
+          <option value="original">Không dịch</option>
+        </select>
+      </label>
+    </div>
+    <p id="localNote" hidden>Chỉ hiện lời gốc bằng Whisper trên máy. Không gọi API.</p>
     <section id="translationContext">
       <label for="videoContext">Bối cảnh video (tùy chọn)</label>
       <output id="contextCount" for="videoContext">0/500</output>
-      <textarea id="videoContext" maxlength="500" rows="3"></textarea>
+      <textarea id="videoContext" maxlength="500" rows="2"></textarea>
     </section>
     <label style="display:block;margin-top:8px"><input type="checkbox" id="showOriginal"> Hiển thị ngôn ngữ gốc</label>
-    <label style="display:block;margin-top:8px"><input type="checkbox" id="floating" disabled> Phụ đề nổi trên ứng dụng khác</label>
+    <label style="display:block;margin-top:8px"><input type="checkbox" id="floating" disabled> Hiển thị nổi trên ứng dụng khác</label>
     <details>
       <summary>Tùy chỉnh khung phụ đề</summary>
       <label for="fontScale">Cỡ chữ <output id="fontPercent" for="fontScale">100%</output></label>
@@ -33,13 +44,33 @@
         <option value="80"></option><option value="90"></option><option value="100"></option>
         <option value="110"></option><option value="120"></option>
       </datalist>
-      <small>Khung tự co giãn theo cỡ chữ.</small>
       <label for="opacity">Độ đậm của nền <output id="percent"></output></label>
       <input type="range" id="opacity" min="20" max="100" step="1" value="78">
-      <small>Ở cửa sổ nổi, thanh này chỉnh cả chữ và nền. Kéo góc dưới bên phải để đổi chiều rộng. Nhấp đúp vào khung để đặt lại vị trí và kích thước.</small>
+    </details>
+    <details id="quota">
+      <summary>Hạn mức mô hình</summary>
+      <div class="quotaTotal" title="Ước tính trung bình theo tỷ lệ còn lại của từng mô hình">
+        <progress id="quotaBar" max="100" aria-label="Hạn mức còn lại ước tính"></progress>
+        <output id="quotaPercent" for="quotaBar"></output>
+      </div>
+      <div id="translationStats" hidden>
+        <strong>Phiên dịch gần nhất</strong>
+        <div>Số câu đã dịch <output id="statLines"></output></div>
+        <div>Request dịch <output id="statCalls"></output></div>
+        <div>Trung bình câu/request <output id="statAverage"></output></div>
+        <div><span id="savingLabel"></span> <output id="statSaving"></output></div>
+        <div id="requestDetails" hidden>
+          <div>Nhóm 1 / 2 / 3 câu <output id="statSizes"></output></div>
+          <div>Sai định dạng nhóm <output id="statInvalid"></output></div>
+          <div>Lỗi 429 <output id="statLimited"></output></div>
+          <div>Lỗi khác <output id="statOther"></output></div>
+        </div>
+        <small>So với 1 request/câu, gồm cả lần thử lại. Không tính tóm tắt.</small>
+      </div>
     </details>
     <button id="toggle" type="button" disabled>Đang tải…</button>
   </main>
+  <script src="quota.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

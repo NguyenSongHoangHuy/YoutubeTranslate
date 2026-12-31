@@ -17,7 +17,7 @@ function state() {
   return {
     running: true,
     tabId: session.tabId, language: session.language, translate: session.translate, showOriginal: session.showOriginal, warning: session.warning, fatal: Boolean(session.fatal),
-    modelStatus: session.modelStatus,
+    mode: session.mode, modelStatus: session.modelStatus,
     level: session.level,
     audible: performance.now() - session.lastSound < 700,
     heard: Number.isFinite(session.lastSound)
@@ -31,6 +31,7 @@ async function stop() {
   clearInterval(current.timer);
   clearTimeout(current.retryTimer);
   current.closed = true;
+  if (current.summaries) publishSummaries(current, null);
   current.socket?.close();
   current.host?.disconnect();
   if (current.caption) void current.caption("");
@@ -38,7 +39,13 @@ async function stop() {
   await current.context.close();
 }
 
-async function start({ streamId, tabId, language, translate, showOriginal }) {
+function publishSummaries(current, summaries) {
+  void chrome.runtime.sendMessage({
+    target: "background", type: "SUMMARIES", tabId: current.tabId, summaries
+  });
+}
+
+async function start({ streamId, tabId, language, mode, showOriginal }) {
   if (session || starting) throw new Error("Đã có phiên thu âm.");
   starting = true;
   let current;
@@ -63,10 +70,19 @@ async function start({ streamId, tabId, language, translate, showOriginal }) {
       level: 0, lastSound: -Infinity
     };
     current.language = language;
-    current.translate = Boolean(translate);
+    current.mode = mode;
+    current.translate = mode === "live" || mode === "both";
+    current.summaries = mode === "summary" || mode === "both" ? [] : null;
+    current.local = !current.translate && !current.summaries;
+    current.localId = 0;
     current.showOriginal = current.translate && Boolean(showOriginal);
     await connect(current, source);
+    if (current.translate) {
+      current.stats = { lines: 0, calls: 0 };
+      modelQuota.saveStats(current.stats);
+    }
     session = current;
+    if (current.summaries) publishSummaries(current, current.summaries);
     current.timer = setInterval(() => measure(current), 80);
     track.onended = () => {
       if (session === current) void stop();
@@ -107,7 +123,7 @@ async function connect(current, source) {
 }
 
 function sendTranslationContext(current) {
-  if (!current?.translate || current.socket?.readyState !== WebSocket.OPEN) return;
+  if (current?.local || current?.socket?.readyState !== WebSocket.OPEN) return;
   current.socket.send(JSON.stringify({
     type: "context",
     video: (localStorage.getItem("videoContext") || "").slice(0, 500).trim()
@@ -136,7 +152,12 @@ async function openWhisper(current) {
     });
   });
   if (current.closed || current.stream.getAudioTracks()[0].readyState !== "live") throw new Error("Tab đã đóng.");
-  const query = current.showOriginal ? "?vi=1&original=1" : current.translate ? "?vi=1" : "";
+  const query = "?" + new URLSearchParams({
+    quota: current.local ? "0" : "1",
+    vi: current.translate ? "1" : "0",
+    original: current.showOriginal ? "1" : "0",
+    summary: current.summaries ? "1" : "0"
+  });
   const socket = new WebSocket("ws://127.0.0.1:" + port + "/listen/" + language + query);
   current.socket = socket;
   await new Promise((resolve, reject) => {
@@ -159,13 +180,33 @@ async function openWhisper(current) {
   });
   socket.onmessage = event => {
     if (session !== current || current.socket !== socket) return;
-    if (!current.translate) return void current.caption(event.data);
-    const { id, text, warning, original, started, modelStatus } = JSON.parse(event.data);
+    // Whisper sends plain text when translation and summary are off.
+    if (current.local) {
+      void current.caption(event.data, false, { id: ++current.localId });
+      return;
+    }
+    const data = JSON.parse(event.data);
+    if (current.stats && (data.usage || data.translatedCount)) modelQuota.saveStats(current.stats, data);
+    if (data.models || data.usage) modelQuota.record(data);
+    if (data.models) return;
+    const { id, text, warning, original, started, modelStatus, summary, deferred } = data;
+    if (summary && current.summaries) {
+      const format = timestamp => new Date(timestamp).toLocaleTimeString("vi-VN", { hour12: false });
+      current.summaries.push({ range: format(summary.start) + " – " + format(summary.end), text: summary.text });
+      publishSummaries(current, current.summaries);
+      return;
+    }
     if (modelStatus) current.modelStatus = modelStatus;
     if (original) return void current.caption(original, false, { id, started });
-    if (warning && warning !== current.warning && !text) void current.caption(warning, true);
     current.warning = warning;
-    if (text) void current.caption(text, false, { id, failed: Boolean(warning) });
+    if (deferred) {
+      if (current.showOriginal) void current.caption("", false, { id, deferred: true });
+      return;
+    }
+    if (text) {
+      void current.caption(text, false, { id, failed: Boolean(warning) })
+        .catch(error => console.warn("Caption delivery failed", error.message));
+    }
   };
   current.warning = "";
   current.connectedAt = Date.now();

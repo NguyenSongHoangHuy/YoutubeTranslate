@@ -162,11 +162,96 @@ def run(messages):
         if not pending:
             elapsed.configure(text="")
 
+    # A separate top-level keeps the history visible when captions time out.
+    panel = tk.Toplevel(root)
+    panel.withdraw()
+    panel.overrideredirect(True)
+    panel.attributes("-topmost", True)
+    panel.configure(bg="#161a21")
+    panel.geometry(f"350x320+{max(0, root.winfo_screenwidth()-375)}+60")
+    titlebar = tk.Frame(panel, bg="#232934")
+    titlebar.pack(fill="x")
+    header = tk.Label(titlebar, text="Tóm tắt  ·  Mỗi 3 phút", anchor="w", cursor="fleur",
+                      padx=12, pady=8, bg="#232934", fg="white", font=("Segoe UI", 11, "bold"))
+    header.pack(side="left", fill="x", expand=True)
+    icon = tk.Toplevel(root)
+    icon.withdraw()
+    icon.overrideredirect(True)
+    icon.attributes("-topmost", True)
+    minimized = False
+
+    def toggle_summary():
+        nonlocal minimized
+        minimized = not minimized
+        if minimized:
+            x = panel.winfo_rootx() + panel.winfo_width() - 42
+            y = panel.winfo_rooty()
+            icon.geometry(f"42x42+{x}+{y}")
+            panel.withdraw()
+            icon.deiconify()
+        else:
+            icon.withdraw()
+            panel.deiconify()
+
+    for parent, symbol in ((titlebar, "−"), (icon, "☰")):
+        tk.Button(parent, text=symbol, command=toggle_summary, font=("Segoe UI Symbol", 15),
+                  relief="flat", borderwidth=0, bg="#232934", fg="#bde5ff", cursor="hand2",
+                  activebackground="#35445a", activeforeground="white", padx=9, pady=0
+                  ).pack(side="right", fill="both", expand=parent is icon)
+    scroll = tk.Scrollbar(panel)
+    scroll.pack(side="right", fill="y")
+    log = tk.Text(panel, wrap="word", state="disabled", bg="#161a21", fg="#f3f5f8",
+                  padx=12, pady=8, font=("Segoe UI", 10), relief="flat", highlightthickness=0,
+                  yscrollcommand=scroll.set)
+    log.pack(fill="both", expand=True)
+    scroll.configure(command=log.yview)
+    log.tag_configure("stamp", foreground="#94d9ff", font=("Segoe UI", 9, "bold"), spacing3=4)
+    summary_count = 0
+
+    def move_panel(event):
+        x = max(left, min(left+width-panel.winfo_width(), event.x_root-panel.offset[0]))
+        y = max(top, min(top+height-panel.winfo_height(), event.y_root-panel.offset[1]))
+        panel.geometry(f"+{x}+{y}")
+
+    def press_panel(event):
+        panel.offset = event.x, event.y
+
+    header.bind("<ButtonPress-1>", press_panel)
+    header.bind("<B1-Motion>", move_panel)
+
+    def show_summaries(entries):
+        nonlocal summary_count, minimized
+        if entries is None:
+            minimized = False
+            icon.withdraw()
+            panel.withdraw()
+            summary_count = 0
+            return
+        log.configure(state="normal")
+        if not summary_count or not entries:
+            log.delete("1.0", "end")
+            summary_count = 0
+        if not entries:
+            log.insert("1.0", "Đang thu lời thoại… Bản tóm tắt đầu tiên sẽ xuất hiện sau 3 phút.")
+        at_top = log.yview()[0] == 0
+        log.mark_set("reading", "@0,0")
+        for entry in entries[summary_count:]:
+            log.insert("1.0", entry["text"] + "\n\n", ())
+            log.insert("1.0", entry["range"] + "\n", "stamp")
+        summary_count = len(entries)
+        log.configure(state="disabled")
+        if not minimized:
+            panel.deiconify()
+        log.yview("1.0" if at_top else "reading")
+
     def poll():
         nonlocal drag, pending
         try:
             while True:
                 rows = messages.get_nowait()
+                if isinstance(rows, dict) and "summaries" in rows:
+                    show_summaries(rows["summaries"])
+                    continue
                 if isinstance(rows, dict):
                     percent = rows.get("captionScale", 100)
                     if percent != round(scale * 100):

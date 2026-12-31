@@ -106,12 +106,99 @@
     clock = undefined;
   }
 
+  let panel, log, count = 0;
+  function showSummaries(entries) {
+    if (!entries) {
+      panel?.remove();
+      panel = log = null;
+      count = 0;
+      return;
+    }
+    if (!panel) {
+      panel = document.createElement("div");
+      Object.assign(panel.style, {
+        position: "fixed", top: "7vh", right: "2vw", zIndex: "2147483646",
+        width: "min(350px, 92vw)", height: "min(340px, 47vh)",
+        maxWidth: "96vw", maxHeight: "90vh", minWidth: "min(230px, 90vw)", minHeight: "110px",
+        resize: "both", overflow: "hidden", borderRadius: "12px",
+        boxShadow: "0 4px 24px #0005", background: "rgba(18,21,27,.94)",
+        textAlign: "left", font: "14px/1.5 Arial,sans-serif", color: "#f3f5f8",
+        pointerEvents: "auto", direction: "ltr"
+      });
+      const root = panel.attachShadow({ mode: "closed" });
+      const header = document.createElement("div");
+      header.textContent = "Tóm tắt  ·  Mỗi 3 phút";
+      header.style.cssText = "padding:11px 48px 11px 14px;font-weight:700;border-bottom:1px solid #ffffff30;cursor:move;user-select:none;touch-action:none";
+      log = document.createElement("div");
+      log.style.cssText = "overflow:auto;height:calc(100% - 44px);overscroll-behavior:contain;overflow-anchor:none;scrollbar-color:#626b79 transparent;user-select:text";
+      log.tabIndex = 0;
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.style.cssText = "position:absolute;top:3px;right:3px;visibility:visible;cursor:pointer;border:1px solid #ffffff30;color:#bde5ff;background:#232934;font:22px/1 Arial;padding:0";
+      function collapse(hidden) {
+        // Preserve the scroll layout while leaving only the toggle clickable.
+        panel.style.visibility = hidden ? "hidden" : "visible";
+        panel.style.resize = hidden ? "none" : "both";
+        toggle.style.width = toggle.style.height = hidden ? "40px" : "36px";
+        toggle.style.borderRadius = hidden ? "50%" : "9px";
+        toggle.textContent = hidden ? "☰" : "−";
+        toggle.title = hidden ? "Mở tóm tắt" : "Thu nhỏ tóm tắt";
+        toggle.setAttribute("aria-label", toggle.title);
+        toggle.setAttribute("aria-expanded", String(!hidden));
+      }
+      toggle.onclick = () => collapse(panel.style.visibility !== "hidden");
+      collapse(false);
+      root.append(header, toggle, log);
+      for (const type of ["wheel","click","dblclick","mousedown","keydown"]) {
+        panel.addEventListener(type, event => event.stopPropagation());
+      }
+      header.onpointerdown = event => {
+        if (event.button !== 0) return;
+        const rect = panel.getBoundingClientRect();
+        header.setPointerCapture(event.pointerId);
+        header.onpointermove = move => {
+          const x = Math.min(innerWidth - rect.width, rect.left + move.clientX - event.clientX);
+          const y = Math.min(innerHeight - rect.height, rect.top + move.clientY - event.clientY);
+          panel.style.left = Math.max(0, x) / innerWidth * 100 + "vw";
+          panel.style.top = Math.max(0, y) / innerHeight * 100 + "vh";
+          panel.style.right = "auto";
+        };
+        header.onlostpointercapture = () => { header.onpointermove = null; };
+      };
+    }
+    if (!panel.isConnected) (document.fullscreenElement || document.body).append(panel);
+    if (!entries.length) {
+      count = 0;
+      const hint = document.createElement("div");
+      hint.style.cssText = "padding:16px;color:#bdc6d4";
+      hint.textContent = "Đang thu lời thoại… Bản tóm tắt đầu tiên sẽ xuất hiện sau 3 phút.";
+      log.replaceChildren(hint);
+      return;
+    }
+    if (!count) log.replaceChildren();
+    const oldTop = log.scrollTop, oldHeight = log.scrollHeight;
+    for (const entry of entries.slice(count)) {
+      const item = document.createElement("div");
+      item.style.cssText = "padding:12px 14px;border-bottom:1px solid #ffffff20;overflow-wrap:anywhere;white-space:pre-wrap";
+      const stamp = document.createElement("div");
+      stamp.style.cssText = "font:bold 12px/1.5 Arial;color:#94d9ff;margin-bottom:5px";
+      stamp.textContent = entry.range;
+      item.append(stamp, entry.text);
+      log.prepend(item);
+    }
+    count = entries.length;
+    if (oldTop > 1) log.scrollTop = oldTop + log.scrollHeight - oldHeight;
+  }
+
   document.addEventListener("yt-navigate-start", reset);
   document.addEventListener("fullscreenchange", () => {
+    if (panel) (document.fullscreenElement || document.body).append(panel);
     if (overlay?.isConnected) (document.fullscreenElement || document.body).append(overlay);
   });
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message.type === "SUMMARIES") return showSummaries(message.summaries);
     if (message.type === "READY") {
+      showSummaries(null);
       reset();
       reply(true);
       return;
@@ -191,6 +278,7 @@
     }
     scheduleHide();
   });
+  void chrome.runtime.sendMessage({ target: "background", type: "SUMMARY_READY" }).catch(() => {});
 })();
 
 

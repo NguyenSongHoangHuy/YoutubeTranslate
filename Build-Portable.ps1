@@ -20,10 +20,10 @@ Copy-Item "$env:windir\System32\msvcp140*.dll","$env:windir\System32\concrt140.d
 @(".","DLLs","Lib","Lib\site-packages","..\backend") | Set-Content "$rt\python312._pth" -Encoding ascii
 Copy-Item "$model\model.bin","$model\config.json","$model\tokenizer.json","$model\vocabulary.txt" "$root\backend\model"
 Copy-Item backend\floating.py,backend\listen.py,backend\native.py,backend\translation.py,portable\native.cmd "$root\backend"
-@('GEMINI_API_KEY=','GEMINI_MODEL=gemini-3.5-flash-lite','GEMINI_FALLBACK_MODELS=gemini-3.1-flash-lite,gemini-2.5-flash-lite','GROQ_API_KEY=') | Set-Content "$root\backend\.env" -Encoding ascii
+@('GEMINI_API_KEY=','GEMINI_MODEL=gemini-3.5-flash-lite','GEMINI_FALLBACK_MODELS=gemini-3.1-flash-lite','CLOUDFLARE_ACCOUNT_ID=','CLOUDFLARE_API_KEY=','GROQ_API_KEY=') | Set-Content "$root\backend\.env" -Encoding ascii
 Copy-Item portable\Setup.cmd,portable\Register.ps1,portable\HUONG-DAN.txt $root
 Copy-Item icons "$root\Extension" -Recurse
-Copy-Item content.js,monitor.js,offscreen.html,pcm.js,popup.css,popup.js,popup.html "$root\Extension"
+Copy-Item content.js,monitor.js,quota.js,offscreen.html,pcm.js,popup.css,popup.js,popup.html "$root\Extension"
 (Get-Content background.js -Raw -Encoding utf8).Replace('local.youtube_translate.whisper','local.youtube_translate.portable') | Set-Content "$root\Extension\background.js" -Encoding utf8
 $m = Get-Content manifest.json -Raw -Encoding utf8 | ConvertFrom-Json
 $m | Add-Member -NotePropertyName key -NotePropertyValue ([IO.File]::ReadAllText("$PSScriptRoot\portable\key.txt").Trim())

@@ -42,8 +42,9 @@ def watch_chrome():
             if "settings" in message:
                 messages.put(message["settings"])
                 continue
-            rows = message["rows"][-4:]
-            if rows and (not window or not window.is_alive()):
+            rows = message if "summaries" in message else message["rows"][-4:]
+            visible = message.get("summaries") is not None if "summaries" in message else bool(rows)
+            if visible and (not window or not window.is_alive()):
                 window = threading.Thread(target=show_window, daemon=True)
                 window.start()
             messages.put(rows)

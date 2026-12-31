@@ -7,9 +7,61 @@ function visibleRows() {
 function page(message) {
   if (tabId) chrome.tabs.sendMessage(tabId, { type: "CAPTION", ...message }).catch(() => {});
 }
+// Only completed translations are paced. Live previews and summaries bypass this queue.
+const translations = [];
+let displayTimer, shownAt = 0, holdMs = 0;
+
+function readingTime(text) {
+  const words = text.match(/[\p{L}\p{N}]+/gu)?.length || 0;
+  return words < 10 ? 2000 : words <= 20 ? 3000 : words <= 30 ? 4000 : 5000;
+}
+
+function clearCaptions() {
+  clearTimeout(displayTimer);
+  translations.length = 0;
+  holdMs = 0;
+  rows = [];
+  pending = undefined;
+  updated = 0;
+}
+
+function displayRows(items = visibleRows(), fatal = false) {
+  if (floating && host && !fatal) host.postMessage({ rows: items });
+  else page({ rows: items });
+}
+
+function advanceTranslations() {
+  clearTimeout(displayTimer);
+  if (!translations.length) return;
+  const now = performance.now();
+  // Shorten the current hold only when several completed captions are waiting.
+  const duration = translations.length >= 5 ? Math.min(1000, holdMs)
+    : translations.length >= 3 ? holdMs / 2 : holdMs;
+  const remaining = shownAt + duration - now;
+  if (remaining > 0) {
+    displayTimer = setTimeout(advanceTranslations, Math.ceil(remaining));
+    return;
+  }
+  const item = translations.shift();
+  rows = [...rows, item].slice(-3);
+  shownAt = now;
+  holdMs = readingTime(item.text);
+  updated = Date.now();
+  displayRows();
+  if (translations.length) advanceTranslations();
+  return true;
+}
+
+let summaries = null;
+function showSummaries() {
+  const outside = floating && host;
+  page({ type: "SUMMARIES", summaries: outside ? null : summaries });
+  host?.postMessage({ summaries: outside ? summaries : null });
+}
 function setFloating(value) {
   if (floating === value) return;
   floating = value;
+  showSummaries();
   const recent = pending || Date.now() - updated < 8000 ? visibleRows() : [];
   if (floating && host) {
     page({ text: "" });
@@ -28,7 +80,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes.floating) setFloating(Boolean(changes.floating.newValue));
 });
-async function control(type, language, translate, showOriginal) {
+async function control(type, language, mode, showOriginal) {
   const contexts = await chrome.runtime.getContexts({
     contextTypes: ["OFFSCREEN_DOCUMENT"]
   });
@@ -54,7 +106,7 @@ async function control(type, language, translate, showOriginal) {
       throw new Error("H\u00e3y t\u1ea3i l\u1ea1i trang video r\u1ed3i th\u1eed l\u1ea1i.");
     }
     message.language = language || "en";
-    message.translate = translate;
+    message.mode = mode || "live";
     message.showOriginal = showOriginal;
     message.streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
   }
@@ -63,26 +115,41 @@ async function control(type, language, translate, showOriginal) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || message.target !== "background") return;
+  if (message.type === "SUMMARIES") {
+    tabId = message.tabId;
+    summaries = message.summaries;
+    showSummaries();
+    return;
+  }
+  if (message.type === "SUMMARY_READY") {
+    if (sender.tab?.id === tabId && summaries && !floating) page({ type: "SUMMARIES", summaries });
+    return;
+  }
   if (message.type === "CAPTION") {
     tabId = message.tabId;
     const { id, text, lang, started, failed, notice, fatal } = message;
     const item = { id, text, lang, started, failed, notice, fatal };
-    if (!text || fatal) rows = [];
-    if (!text || notice || fatal) pending = undefined;
-    else {
-      if (started) pending = item;
-      else {
-        if (pending?.id === id) pending = undefined;
-        rows = [...rows, item].slice(-3);
-      }
+    if (message.deferred) {
+      if (pending?.id !== id) return;
+      pending = undefined;
+    } else if (!text || notice || fatal) {
+      clearCaptions();
+      displayRows(text ? [item] : [], fatal);
+      return;
+    } else if (started) {
+      pending = item;
       updated = Date.now();
+    } else {
+      const clearPreview = pending?.id === id;
+      if (clearPreview) pending = undefined;
+      translations.push(item);
+      const displayed = advanceTranslations();
+      if (displayed || !clearPreview) return;
     }
-    const display = { rows: notice ? [item] : visibleRows() };
-    if (floating && host && !fatal) host.postMessage(display);
-    else page(display);
+    displayRows();
     return;
   }
-  control(message.type, message.language, message.translate, message.showOriginal).then(reply, error => reply({ error: error.message }));
+  control(message.type, message.language, message.mode, message.showOriginal).then(reply, error => reply({ error: error.message }));
   return true;
 });
 
@@ -92,14 +159,14 @@ chrome.runtime.onConnect.addListener(port => {
   if (port.name !== "whisper" || port.sender.url !== chrome.runtime.getURL("offscreen.html")) return;
   const native = chrome.runtime.connectNative("local.youtube_translate.whisper");
   host = native;
-  pending = undefined;
-  rows = [];
+  clearCaptions();
   chrome.storage.local.get({ floating: false, ...frameSettings }).then(saved => {
     if (host !== native) return;
     frameSettings.captionOpacity = saved.captionOpacity;
     frameSettings.captionScale = saved.captionScale;
     native.postMessage({ settings: frameSettings });
     setFloating(Boolean(saved.floating));
+    if (summaries) showSummaries();
   });
   native.onMessage.addListener(message => {
     if (message.overlayError) {

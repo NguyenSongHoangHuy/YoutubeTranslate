@@ -2,6 +2,66 @@
 const button = document.querySelector("#toggle");
 const modelStatus = document.querySelector("#modelStatus");
 
+const quota = document.querySelector("#quota");
+const quotaBar = document.querySelector("#quotaBar");
+const quotaPercent = document.querySelector("#quotaPercent");
+let quotaTimer;
+
+function renderQuota() {
+  const stats = localStorage.getItem("debugMode") === "true" ? modelQuota.readStats() : null;
+  document.querySelector("#translationStats").hidden = !stats;
+  if (stats) {
+    const format = (n, digits) => n == null ? "—" : n.toLocaleString("vi-VN", { maximumFractionDigits: digits });
+    document.querySelector("#statLines").value = stats.lines;
+    document.querySelector("#statCalls").value = stats.calls;
+    document.querySelector("#statAverage").value = format(stats.average, 2);
+    document.querySelector("#requestDetails").hidden = !stats.sizes;
+    if (stats.sizes) {
+      document.querySelector("#statSizes").value = stats.sizes.join(" / ");
+      document.querySelector("#statInvalid").value = stats.errors[0];
+      document.querySelector("#statLimited").value = stats.errors[1];
+      document.querySelector("#statOther").value = stats.errors[2];
+    }
+    const label = stats.saved < 0 ? "Request tăng thêm" : "Request tiết kiệm";
+    const value = stats.saved == null ? "—" : format(Math.abs(stats.saved), 1) + "%";
+    document.querySelector("#savingLabel").textContent = label;
+    document.querySelector("#statSaving").value = value;
+  }
+  // Normalize requests and Neurons separately before averaging.
+  const items = modelQuota.read().filter(item => item.limit > 0 && !item.incomplete);
+  quotaBar.hidden = !items.length;
+  if (!items.length) {
+    quotaPercent.value = "Chưa có dữ liệu";
+    return;
+  }
+  const remaining = items.reduce((sum, item) =>
+    sum + Math.max(0, Math.min(1, 1 - item.used / item.limit)), 0);
+  const percent = Math.round(100 * remaining / items.length);
+  quotaBar.value = percent;
+  quotaBar.className = percent <= 10 ? "critical" : percent <= 25 ? "low" : "";
+  quotaPercent.value = percent + "%";
+}
+
+quota.open = localStorage.getItem("quotaOpen") === "true";
+function toggleQuota() {
+  clearInterval(quotaTimer);
+  localStorage.setItem("quotaOpen", quota.open);
+  if (quota.open) {
+    renderQuota();
+    quotaTimer = setInterval(renderQuota, 1000);
+  }
+}
+quota.querySelector("summary").addEventListener("click", event => {
+  if (!event.shiftKey) return;
+  event.preventDefault();
+  const debug = localStorage.getItem("debugMode") !== "true";
+  localStorage.setItem("debugMode", String(debug));
+  quota.open = true;
+  renderQuota();
+});
+quota.ontoggle = toggleQuota;
+toggleQuota();
+
 function showModel(status) {
   if (!status?.retryAt) {
     modelStatus.textContent = "";
@@ -14,7 +74,7 @@ function showModel(status) {
     : "";
 }
 const language = document.querySelector("#language");
-const translate = document.querySelector("#translate");
+const mode = document.querySelector("#mode");
 const showOriginal = document.querySelector("#showOriginal");
 const videoContext = document.querySelector("#videoContext");
 const contextCount = document.querySelector("#contextCount");
@@ -29,10 +89,19 @@ videoContext.oninput = () => {
 };
 showOriginal.checked = localStorage.getItem("showOriginal") === "true";
 showOriginal.onchange = () => localStorage.setItem("showOriginal", showOriginal.checked);
-translate.checked = localStorage.getItem("translate") !== "false";
-translate.onchange = () => {
-  localStorage.setItem("translate", translate.checked);
-  showOriginal.disabled = translate.disabled || !translate.checked;
+mode.value = localStorage.getItem("mode") || "live";
+if (!mode.value) mode.value = "live";
+function syncMode() {
+  const local = mode.value === "original";
+  document.querySelector("#localNote").hidden = !local;
+  document.querySelector("#translationContext").hidden = local;
+  showOriginal.parentElement.style.display = local ? "none" : "block";
+  showOriginal.disabled = mode.disabled || local || mode.value === "summary";
+}
+syncMode();
+mode.onchange = () => {
+  localStorage.setItem("mode", mode.value);
+  syncMode();
 };
 language.value = localStorage.getItem("language") || "en";
 if (!language.value) language.value = "en";
@@ -45,10 +114,10 @@ let revision = 0;
 async function update(type) {
   clearTimeout(timer);
   const request = ++revision;
-  if (type !== "GET_STATE") button.disabled = language.disabled = translate.disabled = showOriginal.disabled = true;
+  if (type !== "GET_STATE") button.disabled = language.disabled = mode.disabled = showOriginal.disabled = true;
   if (type === "START") statusText.textContent = "Đang khởi động Whisper…";
   try {
-    const result = await chrome.runtime.sendMessage({ target: "background", type, showOriginal: showOriginal.checked, translate: translate.checked, language: language.value });
+    const result = await chrome.runtime.sendMessage({ target: "background", type, showOriginal: showOriginal.checked, mode: mode.value, language: language.value });
     if (request !== revision) return;
     starting = Boolean(result.starting);
     if (starting) {
@@ -63,7 +132,7 @@ async function update(type) {
     statusText.dataset.active = String(Boolean(result.audible));
     if (running) {
       language.value = result.language || "en";
-      translate.checked = result.translate;
+      mode.value = result.mode;
       if (result.translate) showOriginal.checked = result.showOriginal;
       const text = result.warning || (result.tabId !== tab.id ? "Đang thu âm ở tab khác" : result.audible ? "Đã thu được âm thanh"
         : result.heard ? "Đã thu được âm thanh · Hiện đang im lặng" : "Đang chờ âm thanh…");
@@ -80,8 +149,8 @@ async function update(type) {
   } finally {
     if (request === revision) {
       language.disabled = running || starting;
-      translate.disabled = language.disabled;
-      showOriginal.disabled = translate.disabled || !translate.checked;
+      mode.disabled = language.disabled;
+      syncMode();
       button.disabled = starting || (!running && !supportedTab);
       button.dataset.running = String(running);
       button.textContent = running ? "Dừng thu âm" : "Bắt đầu thu âm";
