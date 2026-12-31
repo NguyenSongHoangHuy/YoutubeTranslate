@@ -1,5 +1,7 @@
 ﻿import asyncio
+import json
 import sys
+import time
 from pathlib import Path
 import translation
 
@@ -26,7 +28,9 @@ def recognize(audio, language):
     return "".join(s.text for s in segments).strip()
 
 
-async def process_audio(ws, chunks, language, translate):
+async def process_audio(ws, chunks, language, jobs, send):
+    preview = jobs is not None and ws.query_params.get("original") == "1"
+    sequence = 0
     while True:
         chunk = await chunks.get()
         try:
@@ -36,18 +40,29 @@ async def process_audio(ws, chunks, language, translate):
             continue
         if not text:
             continue
-        if not translate:
+        if jobs is None:
             await ws.send_text(text)
             continue
+        sequence += 1
+        if preview:
+            await send({"id": sequence, "original": text, "started": int(time.time() * 1000)})
+        await jobs.put((sequence, text))
+
+
+async def translate_segments(jobs, language, send, context):
+    # One consumer keeps translations in speech order while Whisper runs ahead.
+    while True:
+        sequence, text = await jobs.get()
         try:
-            result, warning = await translation.caption(text, language)
+            result, warning = await translation.caption(text, language, context)
         except Exception as exc:
             print("Translation failed:", type(exc).__name__, file=sys.stderr)
             result, warning = text, "Lỗi dịch tạm thời. Đang hiện lời gốc."
-        await ws.send_json({"text": result, "warning": warning})
+        await send({"id": sequence, "text": result, "warning": warning,
+                    "modelStatus": context.status if translation.configured() else None})
 
 @app.websocket("/listen/{language}")
-async def listen(ws: WebSocket, language: Literal["en", "ja", "ko"]):
+async def listen(ws: WebSocket, language: Literal["en", "ja", "ko", "zh"]):
     if not ws.headers.get("origin", "").startswith("chrome-extension://"):
         await ws.close()
         return
@@ -60,15 +75,38 @@ async def listen(ws: WebSocket, language: Literal["en", "ja", "ko"]):
         await ws.send_json({"warning": translation.MISSING})
     # Drain audio continuously so slow inference cannot stall WebSocket heartbeats.
     chunks = asyncio.Queue(maxsize=2)
-    worker = asyncio.create_task(process_audio(ws, chunks, language, translate))
+    jobs = asyncio.Queue(maxsize=4) if translate else None
+    lock = asyncio.Lock()
+
+    async def send(message):
+        async with lock:
+            await ws.send_json(message)
+
+    workers = [asyncio.create_task(process_audio(ws, chunks, language, jobs, send))]
+    if translate:
+        context = translation.TranslationContext()
+        if translation.configured():
+            await send({"modelStatus": context.status})
+        workers.append(asyncio.create_task(translate_segments(jobs, language, send, context)))
     pending = bytearray()
     quiet = 0
     try:
         while True:
-            data = await ws.receive_bytes()
-            if worker.done():
-                await worker
+            frame = await ws.receive()
+            if frame["type"] == "websocket.disconnect":
                 return
+            if frame.get("text") is not None:
+                if translate:
+                    try:
+                        context.update(json.loads(frame["text"]))
+                    except json.JSONDecodeError:
+                        pass
+                continue
+            data = frame["bytes"]
+            for worker in workers:
+                if worker.done():
+                    await worker
+                    return
             if len(data) != 3200:
                 await ws.close(code=1003)
                 return
@@ -86,8 +124,9 @@ async def listen(ws: WebSocket, language: Literal["en", "ja", "ko"]):
     except WebSocketDisconnect:
         return
     finally:
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
 
 
 if __name__ == "__main__":

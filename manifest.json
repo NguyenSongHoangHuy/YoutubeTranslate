@@ -3,7 +3,7 @@
     "name":  "YouTube AI Translator",
     "version":  "0.6.0",
     "minimum_chrome_version":  "116",
-    "description":  "Nhận diện tiếng Anh, Nhật, Hàn và dịch sang tiếng Việt trên YouTube và Instagram.",
+    "description":  "Nhận diện tiếng Anh, Nhật, Hàn, Trung và dịch sang tiếng Việt trên YouTube và Instagram.",
     "content_scripts":  [
                             {
                                 "matches":  [

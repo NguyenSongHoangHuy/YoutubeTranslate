@@ -9,15 +9,35 @@
   <main>
     <h1>YouTube AI Translator</h1>
     <p id="status" role="status"></p>
+    <p id="modelStatus"></p>
     <label for="language">Ngôn ngữ lời thoại</label>
     <select id="language">
       <option value="en">Tiếng Anh</option>
       <option value="ja">Tiếng Nhật</option>
       <option value="ko">Tiếng Hàn</option>
-      <option value="">Chỉ đo âm thanh</option>
+      <option value="zh">Tiếng Trung</option>
     </select>
     <label><input type="checkbox" id="translate" checked> Dịch sang tiếng Việt bằng Gemini</label>
+    <section id="translationContext">
+      <label for="videoContext">Bối cảnh video (tùy chọn)</label>
+      <output id="contextCount" for="videoContext">0/500</output>
+      <textarea id="videoContext" maxlength="500" rows="3"></textarea>
+    </section>
+    <label style="display:block;margin-top:8px"><input type="checkbox" id="showOriginal"> Hiển thị ngôn ngữ gốc</label>
     <label style="display:block;margin-top:8px"><input type="checkbox" id="floating" disabled> Phụ đề nổi trên ứng dụng khác</label>
+    <details>
+      <summary>Tùy chỉnh khung phụ đề</summary>
+      <label for="fontScale">Cỡ chữ <output id="fontPercent" for="fontScale">100%</output></label>
+      <input type="range" id="fontScale" min="80" max="120" step="10" value="100" list="fontSteps">
+      <datalist id="fontSteps">
+        <option value="80"></option><option value="90"></option><option value="100"></option>
+        <option value="110"></option><option value="120"></option>
+      </datalist>
+      <small>Khung tự co giãn theo cỡ chữ.</small>
+      <label for="opacity">Độ đậm của nền <output id="percent"></output></label>
+      <input type="range" id="opacity" min="20" max="100" step="1" value="78">
+      <small>Ở cửa sổ nổi, thanh này chỉnh cả chữ và nền. Kéo góc dưới bên phải để đổi chiều rộng. Nhấp đúp vào khung để đặt lại vị trí và kích thước.</small>
+    </details>
     <button id="toggle" type="button" disabled>Đang tải…</button>
   </main>
   <script src="popup.js"></script>

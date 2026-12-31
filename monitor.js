@@ -16,7 +16,8 @@ function state() {
   if (!session) return { running: false, starting };
   return {
     running: true,
-    tabId: session.tabId, language: session.language, translate: session.translate, warning: session.warning, fatal: Boolean(session.fatal),
+    tabId: session.tabId, language: session.language, translate: session.translate, showOriginal: session.showOriginal, warning: session.warning, fatal: Boolean(session.fatal),
+    modelStatus: session.modelStatus,
     level: session.level,
     audible: performance.now() - session.lastSound < 700,
     heard: Number.isFinite(session.lastSound)
@@ -37,7 +38,7 @@ async function stop() {
   await current.context.close();
 }
 
-async function start({ streamId, tabId, language, translate }) {
+async function start({ streamId, tabId, language, translate, showOriginal }) {
   if (session || starting) throw new Error("Đã có phiên thu âm.");
   starting = true;
   let current;
@@ -48,7 +49,7 @@ async function start({ streamId, tabId, language, translate }) {
       audio: { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: streamId } },
       video: false
     });
-    context = new AudioContext(language ? { sampleRate: 16000 } : {});
+    context = new AudioContext({ sampleRate: 16000 });
     const source = context.createMediaStreamSource(stream);
     const analyser = context.createAnalyser();
     analyser.fftSize = 4096;
@@ -62,8 +63,9 @@ async function start({ streamId, tabId, language, translate }) {
       level: 0, lastSound: -Infinity
     };
     current.language = language;
-    current.translate = Boolean(language && translate);
-    if (language) await connect(current, source);
+    current.translate = Boolean(translate);
+    current.showOriginal = current.translate && Boolean(showOriginal);
+    await connect(current, source);
     session = current;
     current.timer = setInterval(() => measure(current), 80);
     track.onended = () => {
@@ -104,6 +106,21 @@ async function connect(current, source) {
   await openWhisper(current);
 }
 
+function sendTranslationContext(current) {
+  if (!current?.translate || current.socket?.readyState !== WebSocket.OPEN) return;
+  current.socket.send(JSON.stringify({
+    type: "context",
+    video: (localStorage.getItem("videoContext") || "").slice(0, 500).trim()
+  }));
+}
+
+// The popup and offscreen document share the extension's local storage.
+window.addEventListener("storage", event => {
+  if (event.key === "videoContext" || event.key === null) {
+    sendTranslationContext(session);
+  }
+});
+
 async function openWhisper(current) {
   const { language, tabId } = current;
   const host = current.host = chrome.runtime.connect({ name: "whisper" });
@@ -119,26 +136,36 @@ async function openWhisper(current) {
     });
   });
   if (current.closed || current.stream.getAudioTracks()[0].readyState !== "live") throw new Error("Tab đã đóng.");
-  const socket = new WebSocket("ws://127.0.0.1:" + port + "/listen/" + language + (current.translate ? "?vi=1" : ""));
+  const query = current.showOriginal ? "?vi=1&original=1" : current.translate ? "?vi=1" : "";
+  const socket = new WebSocket("ws://127.0.0.1:" + port + "/listen/" + language + query);
   current.socket = socket;
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => socket.close(), 6000);
-    socket.onopen = () => { clearTimeout(timer); resolve(); };
+    socket.onopen = () => {
+      clearTimeout(timer);
+      sendTranslationContext(current);
+      resolve();
+    };
     socket.onclose = () => {
       clearTimeout(timer);
       reject(new Error("Không thể kết nối Whisper. Hãy thử lại."));
     };
   });
-  current.caption = (text, notice = false) => chrome.runtime.sendMessage({
-    target: "background", type: "CAPTION", tabId, notice, fatal: Boolean(text && current.fatal), lang: current.translate && !current.warning ? "vi" : language, text
+  current.caption = (text, notice = false, details = {}) => chrome.runtime.sendMessage({
+    target: "background", type: "CAPTION", tabId, notice, text,
+    fatal: Boolean(text && current.fatal),
+    lang: current.translate && !details.started && !details.failed ? "vi" : language,
+    ...details
   });
   socket.onmessage = event => {
     if (session !== current || current.socket !== socket) return;
     if (!current.translate) return void current.caption(event.data);
-    const { text, warning } = JSON.parse(event.data);
+    const { id, text, warning, original, started, modelStatus } = JSON.parse(event.data);
+    if (modelStatus) current.modelStatus = modelStatus;
+    if (original) return void current.caption(original, false, { id, started });
     if (warning && warning !== current.warning && !text) void current.caption(warning, true);
     current.warning = warning;
-    if (text) void current.caption(text);
+    if (text) void current.caption(text, false, { id, failed: Boolean(warning) });
   };
   current.warning = "";
   current.connectedAt = Date.now();
@@ -153,6 +180,7 @@ async function openWhisper(current) {
 function recover(current) {
   if (session !== current || current.closed) return;
   current.socket = null;
+  current.modelStatus = null;
   current.host?.disconnect();
   const attempt = current.retries = (current.retries || 0) + 1;
   if (attempt > 5) {

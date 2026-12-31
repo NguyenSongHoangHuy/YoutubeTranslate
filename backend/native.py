@@ -38,7 +38,11 @@ def watch_chrome():
             size, = struct.unpack("<I", header)
             if size > 1024 * 1024:
                 break
-            rows = json.loads(stream.read(size))["rows"][-3:]
+            message = json.loads(stream.read(size))
+            if "settings" in message:
+                messages.put(message["settings"])
+                continue
+            rows = message["rows"][-4:]
             if rows and (not window or not window.is_alive()):
                 window = threading.Thread(target=show_window, daemon=True)
                 window.start()

@@ -1,6 +1,20 @@
 ﻿(() => {
   let overlay, timer, drag, position;
-  const history = [];
+  let clock, width, grip, original, elapsed, slots;
+  let opacity = 78, scale = 1;
+
+  function styleFrame() {
+    if (!overlay) return;
+    overlay.style.setProperty("--caption-min", 10 * scale + "px");
+    Object.assign(overlay.style, {
+      width: width ? Math.max(280, width * scale) + "px" : `min(${60 * scale}vw, ${840 * scale}px)`,
+      fontSize: `calc(clamp(13px, 1vw, 18px) * ${scale})`,
+      background: "rgba(0,0,0," + opacity / 100 + ")",
+      cursor: "grab",
+      pointerEvents: "auto"
+    });
+    place();
+  }
 
   function place() {
     if (!overlay) return;
@@ -13,15 +27,24 @@
     });
   }
 
-  chrome.storage.local.get("captionPosition").then(saved => {
-    if (drag || position) return;
+  chrome.storage.local.get(["captionPosition", "captionWidth", "captionOpacity", "captionScale"]).then(saved => {
+    if (drag) return;
     position = saved.captionPosition;
-    place();
+    width = saved.captionWidth;
+    scale = (saved.captionScale ?? 100) / 100;
+    opacity = saved.captionOpacity ?? 78;
+    styleFrame();
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes.captionOpacity) opacity = changes.captionOpacity.newValue ?? 78;
+    if (changes.captionScale) scale = (changes.captionScale.newValue ?? 100) / 100;
+    if (changes.captionOpacity || changes.captionScale) styleFrame();
   });
 
   function scheduleHide() {
     clearTimeout(timer);
-    if (!drag && !overlay.fatal) timer = setTimeout(() => overlay.remove(), 8000);
+    if (!drag && !overlay.fatal && !clock) timer = setTimeout(() => overlay.remove(), 8000);
   }
 
   function enableDrag(box) {
@@ -35,36 +58,42 @@
       event.preventDefault();
       clearTimeout(timer);
       const rect = box.getBoundingClientRect();
-      drag = { id: event.pointerId, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+      drag = { resize: event.target === grip, left: rect.left, id: event.pointerId, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
       box.setPointerCapture(event.pointerId);
-      box.style.cursor = "grabbing";
+      box.style.cursor = drag.resize ? "ew-resize" : "grabbing";
     });
     box.addEventListener("pointermove", event => {
       if (drag?.id !== event.pointerId) return;
+      if (drag.resize) {
+        const pixels = Math.max(280, Math.min(event.clientX - drag.left, innerWidth - drag.left));
+        width = pixels / scale;
+        box.style.width = pixels + "px";
+      }
       const bounds = box.style.position === "fixed"
         ? { left: 0, top: 0, width: innerWidth, height: innerHeight }
         : box.parentElement.getBoundingClientRect();
       const rect = box.getBoundingClientRect();
       const ratio = (value, space) => Math.max(0, Math.min(1, value / Math.max(1, space)));
       position = {
-        x: ratio(event.clientX - bounds.left - drag.dx, bounds.width - rect.width),
-        y: ratio(event.clientY - bounds.top - drag.dy, bounds.height - rect.height)
+        x: ratio(drag.resize ? drag.left : event.clientX - bounds.left - drag.dx, bounds.width - rect.width),
+        y: ratio(drag.resize ? rect.top : event.clientY - bounds.top - drag.dy, bounds.height - rect.height)
       };
       drag.moved = true;
       place();
     });
     box.addEventListener("lostpointercapture", event => {
       if (drag?.id !== event.pointerId || box !== overlay) return;
-      if (drag.moved) void chrome.storage.local.set({ captionPosition: position });
+      if (drag.moved) void chrome.storage.local.set(drag.resize
+        ? { captionPosition: position, captionWidth: width } : { captionPosition: position });
       drag = null;
       box.style.cursor = "grab";
       scheduleHide();
     });
     box.addEventListener("dblclick", event => {
       event.stopPropagation();
-      position = null;
-      void chrome.storage.local.remove("captionPosition");
-      place();
+      width = position = null;
+      void chrome.storage.local.remove(["captionPosition", "captionWidth"]);
+      styleFrame();
       scheduleHide();
     });
   }
@@ -73,7 +102,8 @@
     clearTimeout(timer);
     drag = null;
     overlay?.remove();
-    history.length = 0;
+    clearInterval(clock);
+    clock = undefined;
   }
 
   document.addEventListener("yt-navigate-start", reset);
@@ -87,12 +117,11 @@
       return;
     }
     if (message.type !== "CAPTION") return;
-    if (!message.text) return reset();
+    const rows = message.rows || (message.text ? [message] : []);
+    if (!rows.length) return reset();
     clearTimeout(timer);
-    if (!message.notice) {
-      history.push({ text: message.text, lang: message.lang });
-      if (history.length > 3) history.shift();
-    }
+    clearInterval(clock);
+    clock = undefined;
     const parent = document.fullscreenElement || document.body;
     if (!overlay?.isConnected || overlay.parentElement !== parent) {
       overlay?.remove();
@@ -100,28 +129,66 @@
       overlay = document.createElement("div");
       Object.assign(overlay.style, {
         position: "fixed", zIndex: "2147483647",
-        cursor: "grab", userSelect: "none", touchAction: "none", pointerEvents: "auto",
-        width: "max-content", maxWidth: "82%", maxHeight: "100%", boxSizing: "border-box",
-        color: "white", background: "rgba(0,0,0,.78)", borderRadius: "6px",
-        padding: "5px 10px", font: "400 clamp(14px, 1.15vw, 22px)/1.35 Arial,sans-serif",
-        textAlign: "center", overflowWrap: "anywhere"
+        userSelect: "none", touchAction: "none", maxWidth: "96vw", boxSizing: "border-box",
+        color: "white", borderRadius: "8px", padding: "5px 12px",
+        font: "400 1em/1.2 Arial,sans-serif",
+        textAlign: "left", direction: "ltr", whiteSpace: "normal", overflowWrap: "anywhere"
       });
+      slots = ["85%", "90%", "100%"].map((fontSize, i) => {
+        const line = document.createElement("div");
+        Object.assign(line.style, {
+          fontSize, fontWeight: i === 2 ? "700" : "400", height: i === 2 ? "2.4em" : "1.2em",
+          overflow: "hidden", display: "-webkit-box", webkitBoxOrient: "vertical",
+          webkitLineClamp: i === 2 ? "2" : "1"
+        });
+        overlay.append(line);
+        return line;
+      });
+      const footer = document.createElement("div");
+      Object.assign(footer.style, {
+        display: "grid", gridTemplateColumns: "minmax(0, 1fr) 7em",
+        borderTop: "1px solid #ffffff40", paddingTop: "2px", marginTop: "2px",
+        height: "1.2em", fontSize: "max(var(--caption-min), 65%)", color: "#ffe096"
+      });
+      original = document.createElement("span");
+      elapsed = document.createElement("span");
+      Object.assign(original.style, { overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" });
+      Object.assign(elapsed.style, { textAlign: "right", fontVariantNumeric: "tabular-nums" });
+      footer.append(original, elapsed);
+      grip = document.createElement("div");
+      Object.assign(grip.style, {
+        position: "absolute", bottom: "2px", right: "2px", width: "14px", height: "14px",
+        cursor: "ew-resize", background: "linear-gradient(135deg, transparent 60%, #ffffff70 60% 70%, transparent 70%)"
+      });
+      overlay.append(footer, grip);
       enableDrag(overlay);
-      place();
+      styleFrame();
       parent.append(overlay);
     }
-    overlay.fatal = Boolean(message.fatal);
-    overlay.replaceChildren();
-    const rows = message.notice ? [message] : history;
-    rows.forEach(({ text, lang }, index) => {
-      const line = document.createElement("div");
-      line.lang = lang || "vi";
-      line.textContent = text;
-      if (message.fatal) line.style.color = "#ff5252";
-      if (index === rows.length - 1) line.style.fontWeight = "600";
-      else line.style.color = "#d4d4d4";
-      overlay.append(line);
+    overlay.fatal = Boolean(rows[0].fatal);
+    const waiting = rows.find(row => row.started);
+    const done = rows.filter(row => !row.started).slice(-3);
+    slots.forEach((line, i) => {
+      const row = done[i + done.length - 3];
+      const text = row ? (row.failed ? "\u26a0 " : "") + row.text : "";
+      if (line.textContent === text) return;
+      line.lang = row?.lang || "vi";
+      line.title = line.textContent = text;
+      line.style.color = row?.fatal ? "#ff5252" : row?.failed ? "#ffc18a" : ["#b3b3b3", "#ddd", "#fff"][i];
+      if (i === 2 && text && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        line.animate([{ opacity: 0.45 }, { opacity: 1 }], 150);
+      }
     });
+    original.lang = waiting?.lang || "";
+    original.title = original.textContent = waiting?.text || "";
+    elapsed.textContent = "";
+    if (waiting) {
+      const tick = () => {
+        elapsed.textContent = (Math.max(0, Date.now() - waiting.started) / 1000).toFixed(1) + " s";
+      };
+      tick();
+      clock = setInterval(tick, 100);
+    }
     scheduleHide();
   });
 })();

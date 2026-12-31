@@ -2,9 +2,9 @@
 
 1. Whisper tự chạy qua Chrome Native Messaging. Không cần mở Start-Whisper.cmd.
 2. Tải lại tiện ích tại chrome://extensions và tải lại trang YouTube hoặc Instagram.
-3. Bật âm thanh video, chọn tiếng Anh, tiếng Nhật hoặc tiếng Hàn, phát video và nhấn Bắt đầu thu âm.
+3. Bật âm thanh video, chọn tiếng Anh, tiếng Nhật, tiếng Hàn hoặc tiếng Trung, phát video và nhấn Bắt đầu thu âm.
 4. Chữ gốc xuất hiện gần đáy video sau khoảng nghỉ hoặc mỗi 4 giây cộng thời gian xử lý.
-   Dừng thu trước khi đổi ngôn ngữ. Chế độ chỉ đo âm thanh không cần Whisper.
+   Dừng thu trước khi đổi ngôn ngữ.
 
 Âm thanh mono PCM 16 kHz đi qua WebSocket đến backend/listen.py trên máy.
 Không cần Gemini. Đóng popup vẫn tiếp tục thu. Nhấn Dừng thu âm để ngắt.
@@ -108,3 +108,5 @@ network connection.
 </details>
 
 
+
+Groq dự phòng (tùy chọn) — Điền khóa từ https://console.groq.com/keys vào GROQ_API_KEY trong backend\.env rồi bắt đầu phiên thu mới. Khi mọi model Gemini đang chờ, Groq (openai/gpt-oss-20b) sẽ nhận văn bản lời thoại, bối cảnh và tối đa 3 cặp câu trước nếu có. Âm thanh vẫn được xử lý trên máy. Để trống khóa để tắt Groq.

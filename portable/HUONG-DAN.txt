@@ -6,7 +6,7 @@
    Tải tiện ích đã giải nén (Load unpacked) và chọn thư mục Extension.
 4. Muốn dịch tiếng Việt, mở backend\.env bằng Notepad và dán khóa của bạn
    sau GEMINI_API_KEY= rồi lưu. Không chia sẻ lại thư mục chứa khóa.
-5. Tải lại trang YouTube hoặc Instagram, bật tiếng video, chọn Anh/Nhật/Hàn, bật dịch và nhấn Bắt đầu thu âm.
+5. Tải lại trang YouTube hoặc Instagram, bật tiếng video, chọn Anh/Nhật/Hàn/Trung, bật dịch và nhấn Bắt đầu thu âm.
    Nhận diện gốc chạy ngoại tuyến. Dịch gửi lời thoại dạng chữ tới Gemini
    qua Internet và dùng hạn mức API. Dừng và bắt đầu lại sau khi đổi khóa.
 
@@ -15,3 +15,5 @@ và chọn lại Extension trong Chrome. Chỉ nên bật một bản tiện íc
 Để gỡ, chạy Setup.cmd -Remove từ cửa sổ lệnh trong thư mục này, gỡ tiện ích
 trong Chrome rồi xóa thư mục. Đăng ký chỉ nằm trong HKCU của người đang dùng.
 
+
+Groq dự phòng (tùy chọn) — Điền khóa từ https://console.groq.com/keys vào GROQ_API_KEY trong backend\.env rồi bắt đầu phiên thu mới. Khi mọi model Gemini đang chờ, Groq (openai/gpt-oss-20b) sẽ nhận văn bản lời thoại, bối cảnh và tối đa 3 cặp câu trước nếu có. Âm thanh vẫn được xử lý trên máy. Để trống khóa để tắt Groq.

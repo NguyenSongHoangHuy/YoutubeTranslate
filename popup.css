@@ -35,9 +35,24 @@ button:disabled {
   cursor: default;
 }
 
-#status:empty { display: none; }
+#status:empty, #modelStatus:empty { display: none; }
+#modelStatus { margin: -6px 0 10px; font-size: 13px; color: #b3261e; }
 #status[data-active="true"] { color: #087443; font-weight: bold; }
 button[data-running="true"] { background: #b3261e; }
 select { width:100%; margin:5px 0 14px; padding:8px; border:1px solid #bbb; border-radius:6px; }
 button { margin-top: 10px; }
 #status[data-fatal="true"] { color: #c5221f; font-weight: bold; }
+#translationContext { margin: 10px 0; }
+#contextCount { float: right; font-size: 12px; color: #5f6368; }
+#videoContext {
+  display: block; box-sizing: border-box; width: 100%; margin: 5px 0;
+  padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px;
+  font: inherit; resize: vertical;
+}
+#translationContext small { margin-top: 4px; }
+details { margin-top: 10px; }
+summary { cursor: pointer; color: #185abc; }
+details label { display: block; margin-top: 8px; }
+details input[type="range"] { width: 100%; margin: 5px 0; }
+details output { float: right; }
+small { display: block; color: #5f6368; }
